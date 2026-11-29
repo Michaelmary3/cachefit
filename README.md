@@ -1,8 +1,10 @@
 # CacheFit
 
-CacheFit helps support teams decide whether their cache is good enough to cut API spending or whether calling the API is worth paying for. Flagsmith assigns users to direct API or cache-first routing and supplies the cache's similarity cutoff. The replay measures call savings and shows which customers would have received the wrong answer.
+CacheFit helps support teams decide whether their cache is good enough to cut API spending or whether they should keep paying for live answers. It uses Flagsmith to compare both routes and shows how many calls the cache saves and which questions it gets wrong.
 
 The demo uses SaaS billing, where pausing, cancelling and upgrading require different answers even when the questions look similar. Other teams could run the same test on store returns and order changes, account access at an IT helpdesk, or common product documentation questions.
+
+**Less is more.** In this A/B test, a conversion is an API call, so fewer conversions means fewer requests to pay for. The experiment also measures how many correct answers those calls buy after accounting for mistakes.
 
 ## Hypothesis
 
@@ -38,6 +40,10 @@ The CacheFit scoreboard for run `cachefit-aa2c32c0c3c7` reported:
 Cache-first met the 20% improvement target on this replay. Its net score rose by 98.1%, while the call rate fell by 56.3 percentage points and accuracy fell by 6.7 points. The eight wrong answers came from two distinct billing questions that the cache confused with cancellation. These are app-side counts from the replay. The Flagsmith dashboard separately shows the experiment events it received.
 
 The FAQ and queries are fictional. The cache uses cosine similarity over words with a small synonym dictionary, and the upstream simulator uses separate intent rules. The replay repeats 50 distinct questions four times. These numbers describe the simulated workload. They do not estimate real support performance or actual API costs.
+
+## Flagsmith dashboard results
+
+The dashboard recorded 101 control exposures and 102 cache exposures across the experiment. Control made 101 simulated API calls (100.0% of searches) and cache-first made 45 (44.1%). That is a 55.9% lower API-call rate. Flagsmith reported a greater than 99% chance of winning on its configured API-call metric. The app-side net score above comes from a single replay, with correctness measured against labelled answers.
 
 ## Run locally
 
