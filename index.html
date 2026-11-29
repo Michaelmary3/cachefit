@@ -1,0 +1,108 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>CacheFit | Support cache experiment</title>
+<style>
+:root{color-scheme:dark;--ink:#edf5f7;--muted:#adc0c8;--accent:#9afaad;--panel:#131f26;--line:#31434b}
+*{box-sizing:border-box}body{margin:0;background:#0c151a;color:var(--ink);font:16px/1.55 system-ui,sans-serif}
+main{max-width:1060px;margin:auto;padding:56px 24px}h1{font-size:clamp(2.7rem,7vw,5.2rem);line-height:1;margin:8px 0 16px;letter-spacing:-.065em}
+h2{margin:0 0 8px;letter-spacing:-.03em}h3{margin:0;color:var(--accent)}p{margin:8px 0 16px;color:var(--muted)}
+header{margin-bottom:34px}strong,output{color:var(--accent)}section,article{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:24px;margin:16px 0}
+form,.cards{display:flex;gap:12px}form{align-items:stretch}input,button{font:inherit;border-radius:8px;padding:10px 14px}
+input{flex:1;min-width:0;background:#0c151a;border:1px solid var(--line);color:var(--ink)}
+button{cursor:pointer;border:0;background:var(--accent);color:#102218;font-weight:700}button:disabled{opacity:.55;cursor:wait}
+.cards article{flex:1;margin-bottom:0;padding:16px}small{color:var(--muted)}.table{overflow-x:auto}
+table{border-collapse:collapse;width:100%;margin:16px 0;white-space:nowrap}
+td,th{padding:9px 11px;text-align:left;border-bottom:1px solid var(--line)}td:first-child{color:var(--muted)}
+summary{cursor:pointer}.miss li{margin:.65em 0}.sr-only{position:absolute;clip-path:inset(50%)}
+@media(max-width:600px){main{padding:28px 15px}section{padding:16px}.cards{display:block}form{flex-direction:column}}
+</style>
+<main>
+<header><strong>CacheFit</strong><h1>Can the cache answer this?</h1><p>Find out whether a billing helpdesk can make fewer upstream calls while preserving answer accuracy.</p></header>
+<section>
+<h2>Inspect a question</h2>
+<p>Compare both routes side by side without recording experiment events. The preview uses a 0.70 cache threshold.</p>
+<form id="question"><label class="sr-only" for="query">Support question</label><input id="query" maxlength="300" required value="Do not cancel my subscription, upgrade it"><button>Compare answers</button></form>
+<div id="comparison" class="cards" aria-live="polite"></div>
+</section>
+<section>
+<h2>Run the A/B test</h2>
+<p id="mode">Checking configuration…</p>
+<p>Hypothesis: Cache-first improves net correct answers per upstream call by at least 20% over 200 simulated searches. Net score = (correct answers − wrong answers) ÷ upstream calls.</p>
+<button id="run" disabled>Replay 200 support searches</button>
+<div id="results" aria-live="polite"></div>
+</section>
+</main>
+<script>
+const get = id => document.getElementById(id);
+const node = (tag, value) => {
+  const element = document.createElement(tag);
+  element.textContent = value;
+  return element;
+};
+async function request(path, body) {
+  const response = await fetch(path, body ? {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(body)} : {method:'GET'});
+  const data = await response.json();
+  if (!response.ok) throw new Error(typeof data.detail === 'string' ? data.detail : 'Request failed.');
+  return data;
+}
+request('/api/config').then(data => {
+  get('mode').textContent = data.connected
+    ? 'Flagsmith requests real assignments and records experiment events. Workload and upstream service are simulated.'
+    : 'Local preview. Assignments and the upstream service are simulated. No Flagsmith events are sent.';
+  get('run').disabled = false;
+}).catch(() => {get('mode').textContent = 'Configuration could not be loaded. Refresh to retry.';});
+get('question').addEventListener('submit', async event => {
+  event.preventDefault();
+  const target = get('comparison');
+  target.replaceChildren(node('p','Comparing…'));
+  try {
+    const data = await request('/api/try', {question:get('query').value});
+    const cards = Object.entries(data).map(([arm, row]) => {
+      const card = node('article','');
+      card.append(node('h3', arm === 'control' ? 'Control' : 'Cache treatment'), node('p', row.answer),
+        node('small', row.api_call ? 'Upstream fixture · 1 simulated call' : 'Cache hit · similarity ' + row.similarity + ' · 0 upstream calls'));
+      return card;
+    });
+    target.replaceChildren(...cards);
+  } catch (error) {target.replaceChildren(node('p',error.message));}
+});
+const percent = value => value == null ? '—' : (value*100).toFixed(1)+'%';
+const fixed = value => value == null ? '—' : value.toFixed(2);
+get('run').addEventListener('click', async () => {
+  const button = get('run');
+  const target = get('results');
+  button.disabled = true;
+  target.replaceChildren(node('p','Replaying the workload. Live Flagsmith evaluation can take a few minutes.'));
+  try {
+    const data = await request('/api/run', {});
+    const wrap = node('div','');
+    wrap.className = 'table';
+    const table = node('table','');
+    const header = table.createTHead().insertRow();
+    ['Metric','Control','Cache treatment'].forEach(label => {
+      const cell = node('th',label);
+      cell.scope = 'col';
+      header.append(cell);
+    });
+    const tbody = table.createTBody();
+    const metrics = [['Searches','searches'], ['Correct answers','correct'], ['Wrong answers','wrong'],
+      ['Simulated upstream calls','calls'], ['Calls per search','call_rate',percent],
+      ['Answer accuracy','accuracy',percent], ['Net correct per call','net',fixed]];
+    for (const [label, key, format = String] of metrics) {
+      const row = tbody.insertRow();
+      row.append(node('td',label),node('td',format(data.control[key])),node('td',format(data.cache[key])));
+    }
+    wrap.append(table);
+    const details = node('details','');
+    details.append(node('summary','Inspect wrong answers (' + data.misses.length + ' distinct cases across arms)'));
+    const list = node('ul','');
+    list.className = 'miss';
+    data.misses.forEach(m => list.append(node('li',m.variant + ' · ' + m.question + ' → ' + m.returned + ' (' + m.source + '). Expected ' + m.expected + '.')));
+    details.append(list);
+    target.replaceChildren(wrap,node('output',data.verdict),node('p',data.mode+' · '+data.run_id),details);
+  } catch (error) {target.replaceChildren(node('p',error.message));}
+  finally {button.disabled = false;}
+});
+</script>
